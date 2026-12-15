@@ -1,0 +1,68 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          ZIP=$(ls *.zip 2>/dev/null | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "هیچ فایل zip در ریشه‌ی ریپو پیدا نشد"
+            exit 1
+          fi
+          echo "Unzipping: $ZIP"
+          unzip -o "$ZIP"
+          ls -la
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install SDK packages
+        run: |
+          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          echo "Using: $SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Create release keystore (only if missing)
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ ! -f release.jks ]; then
+            PASS="${KEYSTORE_PASS:-paytracker123}"
+            keytool -genkeypair -v -keystore release.jks -storetype PKCS12 \
+              -alias paytracker -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=Reza vk, OU=PayTracker, O=RezaVK, L=Tehran, C=IR"
+          fi
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: gradle assembleRelease --no-daemon
+
+      - name: Upload APK and keystore
+        uses: actions/upload-artifact@v4
+        with:
+          name: payment-roozane-release
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            release.jks
